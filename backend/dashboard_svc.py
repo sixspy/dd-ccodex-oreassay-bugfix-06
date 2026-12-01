@@ -1,10 +1,15 @@
-"""化验台总览。"""
+"""化验台总览。
+
+占台口径（BUGFIX-06）：总览须显式暴露占台数、双占冲突数与账实漂移数，
+不得把双占当齐套假绿。口径与化验台页共用 labs_svc.bench_lock_summary。
+"""
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends
 
 from auth import current_user
 from db import PRODUCT_META, connect
+from labs_svc import bench_lock_summary
 from models import H3_CANDIDATES, SKELETON
 
 router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
@@ -29,6 +34,13 @@ def dashboard(user=Depends(current_user)):
         settle_posted = c("SELECT COUNT(*) FROM settle_tonnes WHERE status='posted'")
         ship_released = c("SELECT COUNT(*) FROM ship_releases WHERE status='released'")
         pending_assay = c("SELECT COUNT(*) FROM assay_runs WHERE status='running'")
+
+        benches = bench_lock_summary(conn)
+        occupied = sum(1 for b in benches if b["occupied"])
+        conflicts = sum(1 for b in benches if b["lock_conflict"])
+        drift = sum(1 for b in benches if not b["ledger_sync"])
+        denied = sum(b["denied_count"] for b in benches)
+
         return {
             "product": PRODUCT_META["name"],
             "domain": PRODUCT_META["domain"],
@@ -46,5 +58,10 @@ def dashboard(user=Depends(current_user)):
             "ship_released": ship_released,
             "assay_running": pending_assay,
             "open_rejects": c("SELECT COUNT(*) FROM reject_reasays WHERE status='open'"),
-            "lab_benches": c("SELECT COUNT(*) FROM lab_benches"),
+            "lab_benches": len(benches),
+            "lab_bench_occupied": occupied,
+            "lab_bench_conflicts": conflicts,
+            "lab_ledger_drift": drift,
+            "lab_lock_denied": denied,
+            "lab_bench_snapshot": benches,
         }
